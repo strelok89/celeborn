@@ -1292,6 +1292,8 @@ class CelebornConf(loadDefaults: Boolean) extends Cloneable with Logging with Se
   def s3EndpointRegion: String = get(S3_ENDPOINT_REGION).getOrElse("")
 
   def s3MultiplePartUploadMaxRetries: Int = get(S3_MPU_MAX_RETRIES)
+
+  def s3PrefixHashBuckets: Int = get(S3_PREFIX_HASH_BUCKETS)
   def s3MultiplePartUploadBaseDelay: Int = get(S3_MPU_BASE_DELAY).toInt
   def s3MultiplePartUploadMaxBackoff: Int = get(S3_MPU_MAX_BACKOFF).toInt
 
@@ -3528,6 +3530,20 @@ object CelebornConf extends Logging {
       .doc("S3 endpoint for Celeborn to store shuffle data.")
       .stringConf
       .createOptional
+
+  val S3_PREFIX_HASH_BUCKETS: ConfigEntry[Int] =
+    buildConf("celeborn.storage.s3.prefixHashBuckets")
+      .categories("worker")
+      .version("1.0.0")
+      .doc("Number of hashed key prefixes to spread S3 shuffle files across, so that S3 can " +
+        "scale request rates for each prefix separately. When greater than 0, files are " +
+        "written to s3Dir/workingDir/bucket/appId/shuffleId/ instead of " +
+        "s3Dir/workingDir/appId/shuffleId/, where bucket is a hex hash of the file name. " +
+        "Upgrade masters before enabling it on workers: older masters delete bucket " +
+        "directories as unknown applications.")
+      .intConf
+      .checkValue(v => v >= 0 && v <= 4096, "must be between 0 and 4096")
+      .createWithDefault(0)
 
   val S3_MPU_MAX_RETRIES: ConfigEntry[Int] =
     buildConf("celeborn.storage.s3.mpu.maxRetries")

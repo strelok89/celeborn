@@ -52,7 +52,7 @@ import org.apache.celeborn.common.protocol.message.StatusCode
 import org.apache.celeborn.common.quota.ResourceConsumption
 import org.apache.celeborn.common.rpc._
 import org.apache.celeborn.common.rpc.{RpcSecurityContextBuilder, ServerSaslContextBuilder}
-import org.apache.celeborn.common.util.{CelebornExitKind, CelebornHadoopUtils, JavaUtils, PbSerDeUtils, ShutdownHookManager, SignalUtils, ThreadUtils, Utils}
+import org.apache.celeborn.common.util.{CelebornExitKind, CelebornHadoopUtils, JavaUtils, PbSerDeUtils, S3PrefixBuckets, ShutdownHookManager, SignalUtils, ThreadUtils, Utils}
 import org.apache.celeborn.server.common.{HttpService, Service}
 import org.apache.celeborn.service.deploy.master.audit.ShuffleAuditLogger
 import org.apache.celeborn.service.deploy.master.clustermeta.SingleMasterMetaManager
@@ -1332,20 +1332,29 @@ private[celeborn] class Master(
 
   private def processDir(dfsDir: String, expiredDir: String): Unit = {
     val dfsWorkPath = new Path(dfsDir, conf.workerWorkingDir)
+    // Workers with celeborn.storage.s3.prefixHashBuckets put app dirs under bucket dirs.
+    val mayHaveBuckets = Utils.isS3Path(dfsDir)
     hadoopFs.asScala.map(_._2).filter(_.exists(dfsWorkPath)).foreach { fs =>
       if (expiredDir.nonEmpty) {
-        val dirToDelete = new Path(dfsWorkPath, expiredDir)
         // delete specific app dir on application lost
-        CelebornHadoopUtils.deleteDFSPathOrLogError(fs, dirToDelete, true)
+        val dirsToDelete =
+          if (mayHaveBuckets) S3PrefixBuckets.appDirsOf(fs, dfsWorkPath, expiredDir)
+          else Seq(new Path(dfsWorkPath, expiredDir))
+        dirsToDelete.foreach(CelebornHadoopUtils.deleteDFSPathOrLogError(fs, _, true))
       } else {
-        val iter = fs.listStatusIterator(dfsWorkPath)
-        while (iter.hasNext && isMasterActive == 1) {
-          val fileStatus = iter.next()
-          if (!statusSystem.appHeartbeatTime.containsKey(fileStatus.getPath.getName)) {
-            CelebornHadoopUtils.deleteDFSPathOrLogError(fs, fileStatus.getPath, true)
+        val appDirs =
+          if (mayHaveBuckets) {
+            S3PrefixBuckets.appDirs(fs, dfsWorkPath, () => isMasterActive == 1)
+          } else {
+            val iter = fs.listStatusIterator(dfsWorkPath)
+            Iterator.continually(iter).takeWhile(i => isMasterActive == 1 && i.hasNext)
+              .map(_.next().getPath)
+          }
+        appDirs.foreach { appDir =>
+          if (!statusSystem.appHeartbeatTime.containsKey(appDir.getName)) {
+            CelebornHadoopUtils.deleteDFSPathOrLogError(fs, appDir, true)
           }
         }
-
       }
     }
   }

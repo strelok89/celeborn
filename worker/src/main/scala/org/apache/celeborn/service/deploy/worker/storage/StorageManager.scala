@@ -45,7 +45,7 @@ import org.apache.celeborn.common.network.util.{NettyUtils, TransportConf}
 import org.apache.celeborn.common.protocol.{PartitionLocation, PartitionSplitMode, PartitionType, StorageInfo}
 import org.apache.celeborn.common.protocol.StorageInfo.Type
 import org.apache.celeborn.common.quota.ResourceConsumption
-import org.apache.celeborn.common.util.{CelebornExitKind, CelebornHadoopUtils, CollectionUtils, DiskUtils, JavaUtils, PbSerDeUtils, ThreadUtils, Utils}
+import org.apache.celeborn.common.util.{CelebornExitKind, CelebornHadoopUtils, CollectionUtils, DiskUtils, JavaUtils, PbSerDeUtils, S3PrefixBuckets, ThreadUtils, Utils}
 import org.apache.celeborn.service.deploy.worker._
 import org.apache.celeborn.service.deploy.worker.memory.MemoryManager
 import org.apache.celeborn.service.deploy.worker.memory.MemoryManager.MemoryPressureListener
@@ -187,6 +187,7 @@ final private[worker] class StorageManager(conf: CelebornConf, workerSource: Abs
 
   val hdfsDir = conf.hdfsDir
   val s3Dir = conf.s3Dir
+  private val s3PrefixHashBuckets = conf.s3PrefixHashBuckets
   val ossDir = conf.ossDir
   val hdfsPermission = new FsPermission("755")
   val (hdfsFlusher, _totalHdfsFlusherThread) =
@@ -500,6 +501,10 @@ final private[worker] class StorageManager(conf: CelebornConf, workerSource: Abs
 
     ensureS3MultipartUploaderSharedState()
 
+    // S3 has no directories, and with buckets a shuffle has no single directory to create.
+    if (s3PrefixHashBuckets > 0) {
+      return
+    }
     val shuffleDir =
       new Path(new Path(s3Dir, conf.workerWorkingDir), s"$appId/$shuffleId")
     logDebug(s"Creating S3 directory at $shuffleDir");
@@ -878,9 +883,15 @@ final private[worker] class StorageManager(conf: CelebornConf, workerSource: Abs
               if (storageType == StorageInfo.Type.HDFS) hdfsDir
               else if (storageType == StorageInfo.Type.OSS) ossDir
               else s3Dir
-            StorageManager.hadoopFs.get(storageType).delete(
-              new Path(new Path(dir, conf.workerWorkingDir), s"$appId/$shuffleId"),
-              true)
+            val workingDir = new Path(dir, conf.workerWorkingDir)
+            val shuffleDirs =
+              if (storageType == StorageInfo.Type.S3) {
+                S3PrefixBuckets.shuffleDirs(workingDir, s3PrefixHashBuckets, appId, shuffleId)
+              } else {
+                Seq(new Path(workingDir, s"$appId/$shuffleId"))
+              }
+            val fs = StorageManager.hadoopFs.get(storageType)
+            shuffleDirs.foreach(fs.delete(_, true))
           } catch {
             case e: Exception => logWarning(s"Clean expired $storageType shuffle failed.", e)
           }
@@ -1468,9 +1479,15 @@ final private[worker] class StorageManager(conf: CelebornConf, workerSource: Abs
         registerRemoteFile(appId, shuffleKey, fileName, hdfsFileInfo)
         return (hdfsFlusher.get, hdfsFileInfo, null)
       } else if (storageType == Type.S3 && location.getStorageInfo.S3Available()) {
+        val workingDir = new Path(s3Dir, conf.workerWorkingDir)
         val shuffleDir =
-          new Path(new Path(s3Dir, conf.workerWorkingDir), s"$appId/$shuffleId")
-        // directory has been prepared by ensureS3DirectoryForShuffleKey
+          if (s3PrefixHashBuckets > 0) {
+            val bucket = S3PrefixBuckets.bucketOf(s3PrefixHashBuckets, appId, shuffleId, fileName)
+            new Path(workingDir, s"$bucket/$appId/$shuffleId")
+          } else {
+            // directory has been prepared by ensureS3DirectoryForShuffleKey
+            new Path(workingDir, s"$appId/$shuffleId")
+          }
         val s3FilePath = new Path(shuffleDir, fileName).toString
         val s3FileInfo = new DiskFileInfo(
           userIdentifier,

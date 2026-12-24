@@ -57,6 +57,7 @@ license: |
 | celeborn.storage.s3.mpu.baseDelay | 100ms | false | S3 MPU base sleep time (milliseconds) for retryable exceptions. | 0.6.0 |  | 
 | celeborn.storage.s3.mpu.maxBackoff | 20s | false | S3 MPU max sleep time (milliseconds) for retryable exceptions. | 0.6.0 |  | 
 | celeborn.storage.s3.mpu.maxRetries | 5 | false | S3 MPU upload max retries. | 0.6.0 |  | 
+| celeborn.storage.s3.prefixHashBuckets | 0 | false | Number of hashed key prefixes to spread S3 shuffle files across, so that S3 can scale request rates for each prefix separately. When greater than 0, files are written to s3Dir/workingDir/bucket/appId/shuffleId/ instead of s3Dir/workingDir/appId/shuffleId/, where bucket is a hex hash of the file name. Upgrade masters before enabling it on workers: older masters delete bucket directories as unknown applications. | 1.0.0 |  | 
 | celeborn.worker.activeConnection.max | &lt;undefined&gt; | false | If the number of active connections on a worker exceeds this configuration value, the worker will be marked as high-load in the heartbeat report, and the master will not include that node in the response of RequestSlots. | 0.3.1 |  | 
 | celeborn.worker.applicationRegistry.cache.size | 10000 | false | Cache size of the application registry on Workers. | 0.5.0 |  | 
 | celeborn.worker.bufferStream.threadsPerMountpoint | 8 | false | Threads count for read buffer per mount point. | 0.3.0 |  | 
