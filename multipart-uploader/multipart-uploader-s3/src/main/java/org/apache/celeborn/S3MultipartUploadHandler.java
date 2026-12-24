@@ -35,6 +35,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.awscore.exception.AwsServiceException;
 import software.amazon.awssdk.awscore.retry.AwsRetryStrategy;
+import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
+import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.exception.SdkException;
@@ -100,7 +102,9 @@ public class S3MultipartUploadHandler implements MultipartUploadHandler {
       S3ClientBuilder builder =
           S3Client.builder()
               .credentialsProvider(getCredentialsProvider(binding, conf))
-              .overrideConfiguration(overrideConfig);
+              .overrideConfiguration(overrideConfig)
+              .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
+              .responseChecksumValidation(ResponseChecksumValidation.WHEN_REQUIRED);
       String region = conf.get(Constants.AWS_REGION);
       if (!StringUtils.isEmpty(region)) {
         builder = builder.region(Region.of(region));
