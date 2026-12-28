@@ -89,16 +89,21 @@ public class S3MultipartUploadHandler implements MultipartUploadHandler {
       URI binding = new URI(String.format("s3a://%s", bucketName));
 
       // maxAttempts counts the first try; the v1 client's maxErrorRetry counted retries only.
+      // SDK v2 backs off separately on throttling, so both strategies get the configured one.
+      BackoffStrategy backoff =
+          BackoffStrategy.exponentialDelay(
+              Duration.ofMillis(baseDelay), Duration.ofMillis(maxBackoff));
       ClientOverrideConfiguration overrideConfig =
           ClientOverrideConfiguration.builder()
               .retryStrategy(
-                  AwsRetryStrategy.standardRetryStrategy().toBuilder()
+                  AwsRetryStrategy.standardRetryStrategy()
+                      .toBuilder()
                       .maxAttempts(s3MultiplePartUploadMaxRetries + 1)
-                      .backoffStrategy(
-                          BackoffStrategy.exponentialDelay(
-                              Duration.ofMillis(baseDelay), Duration.ofMillis(maxBackoff)))
+                      .backoffStrategy(backoff)
+                      .throttlingBackoffStrategy(backoff)
                       .build())
               .build();
+      // Like the v1 client and S3A, send no checksum trailers some S3-compatible stores reject.
       S3ClientBuilder builder =
           S3Client.builder()
               .credentialsProvider(getCredentialsProvider(binding, conf))
