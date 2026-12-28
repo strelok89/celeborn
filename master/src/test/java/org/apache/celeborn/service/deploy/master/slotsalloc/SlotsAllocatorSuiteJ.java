@@ -643,6 +643,46 @@ public class SlotsAllocatorSuiteJ {
   }
 
   @Test
+  public void testS3OnlyPlacementIsEvenWhicheverPathLastSetTheSlots() {
+    long estimatedPartitionSize = 64 * 1024 * 1024L;
+    List<Integer> partitionIds = IntStream.range(0, 1250).boxed().collect(Collectors.toList());
+    for (SlotsAssignStrategy strategy : strategies()) {
+      List<WorkerInfo> workers = new ArrayList<>();
+      for (int i = 0; i < 4; i++) {
+        Map<String, DiskInfo> disks = new HashMap<>();
+        disks.put("S3", s3Disk());
+        WorkerInfo worker = new WorkerInfo("host" + i, 1, 2, 3, 4, 5, disks, null);
+        if (i < 2) {
+          // Registration and a change of the estimated partition size set the slots this way.
+          worker.updateDiskSlots(estimatedPartitionSize);
+        } else {
+          // A heartbeat carries no slots, like the disks the worker reports.
+          Map<String, DiskInfo> heartbeatDisks = new HashMap<>();
+          heartbeatDisks.put("S3", s3Disk());
+          worker.updateThenGetDiskInfos(
+              heartbeatDisks, scala.Option.apply((Object) estimatedPartitionSize));
+        }
+        workers.add(worker);
+      }
+
+      Map<WorkerInfo, Tuple2<List<PartitionLocation>, List<PartitionLocation>>> slots =
+          SlotsAllocator.offerSlots(
+              workers, partitionIds, false, false, StorageInfo.S3_MASK, false, 0, strategy);
+
+      assertEquals(4, slots.size());
+      for (WorkerInfo worker : workers) {
+        int placed = slots.get(worker)._1.size();
+        assertTrue(worker.host() + " got " + placed, placed == 312 || placed == 313);
+      }
+    }
+  }
+
+  // The remote disk a worker reports for S3, without slots.
+  private static DiskInfo s3Disk() {
+    return new DiskInfo("S3", Long.MAX_VALUE, 999999, 999999, 0, StorageInfo.Type.S3);
+  }
+
+  @Test
   public void testS3Only() {
     final List<WorkerInfo> workers = prepareWorkers(false);
     final List<Integer> partitionIds = new ArrayList<>();
