@@ -1296,6 +1296,7 @@ class CelebornConf(loadDefaults: Boolean) extends Cloneable with Logging with Se
   def s3PrefixHashBuckets: Int = get(S3_PREFIX_HASH_BUCKETS)
   def s3MultiplePartUploadBaseDelay: Int = get(S3_MPU_BASE_DELAY).toInt
   def s3MultiplePartUploadMaxBackoff: Int = get(S3_MPU_MAX_BACKOFF).toInt
+  def s3MultiplePartUploadRetryMode: String = get(S3_MPU_RETRY_MODE)
 
   def s3Dir: String = {
     get(S3_DIR).map {
@@ -3569,6 +3570,20 @@ object CelebornConf extends Logging {
       .doc("S3 MPU max sleep time (milliseconds) for retryable exceptions.")
       .timeConf(TimeUnit.MILLISECONDS)
       .createWithDefaultString("20s")
+
+  val S3_MPU_RETRY_MODE: ConfigEntry[String] =
+    buildConf("celeborn.storage.s3.mpu.retryMode")
+      .categories("worker")
+      .version("1.0.0")
+      .doc("Retry mode of the AWS SDK for S3 MPU requests, available options: standard, legacy. " +
+        "All requests of a worker share one retry budget, and once it is used up they fail " +
+        "without using their remaining retries. With standard, throttled requests " +
+        "(503 Slow Down) use up the budget too, so a burst of them can fail uploads early. " +
+        "With legacy, they do not, and only other errors count.")
+      .stringConf
+      .transform(_.toLowerCase(Locale.ROOT))
+      .checkValues(Set("standard", "legacy"))
+      .createWithDefault("standard")
 
   val OSS_ENDPOINT: OptionalConfigEntry[String] =
     buildConf("celeborn.storage.oss.endpoint")
