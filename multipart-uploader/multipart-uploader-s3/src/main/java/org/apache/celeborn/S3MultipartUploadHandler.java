@@ -24,6 +24,7 @@ import java.net.URISyntaxException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.hadoop.conf.Configuration;
@@ -40,6 +41,7 @@ import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.core.retry.RetryMode;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.retries.api.BackoffStrategy;
@@ -79,7 +81,8 @@ public class S3MultipartUploadHandler implements MultipartUploadHandler {
         String bucketName,
         Integer s3MultiplePartUploadMaxRetries,
         Integer baseDelay,
-        Integer maxBackoff)
+        Integer maxBackoff,
+        String retryMode)
         throws IOException, URISyntaxException {
       this.bucketName = bucketName;
       this.s3MultiplePartUploadMaxRetries = s3MultiplePartUploadMaxRetries;
@@ -90,13 +93,16 @@ public class S3MultipartUploadHandler implements MultipartUploadHandler {
 
       // maxAttempts counts the first try; the v1 client's maxErrorRetry counted retries only.
       // SDK v2 backs off separately on throttling, so both strategies get the configured one.
+      // In legacy mode throttled calls do not use up the retry budget that all calls of this client
+      // share, so a burst of 503s cannot make later calls fail without using their own retries.
       BackoffStrategy backoff =
           BackoffStrategy.exponentialDelay(
               Duration.ofMillis(baseDelay), Duration.ofMillis(maxBackoff));
       ClientOverrideConfiguration overrideConfig =
           ClientOverrideConfiguration.builder()
               .retryStrategy(
-                  AwsRetryStrategy.standardRetryStrategy()
+                  AwsRetryStrategy.forRetryMode(
+                          RetryMode.valueOf(retryMode.toUpperCase(Locale.ROOT)))
                       .toBuilder()
                       .maxAttempts(s3MultiplePartUploadMaxRetries + 1)
                       .backoffStrategy(backoff)

@@ -116,6 +116,11 @@ public class S3MultipartUploadHandlerSuiteJ {
 
   private S3MultipartUploadHandler.S3MultipartUploadHandlerSharedState newSharedState()
       throws Exception {
+    return newSharedState("standard");
+  }
+
+  private S3MultipartUploadHandler.S3MultipartUploadHandlerSharedState newSharedState(
+      String retryMode) throws Exception {
     Configuration conf = new Configuration(false);
     conf.set(Constants.ENDPOINT, "http://127.0.0.1:" + server.getAddress().getPort());
     conf.set(Constants.AWS_REGION, "us-east-1");
@@ -127,7 +132,7 @@ public class S3MultipartUploadHandlerSuiteJ {
         "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider");
     FileSystem fs = FileSystem.newInstanceLocal(conf);
     return new S3MultipartUploadHandler.S3MultipartUploadHandlerSharedState(
-        fs, "bucket", 5, BASE_DELAY_MS, MAX_BACKOFF_MS);
+        fs, "bucket", 5, BASE_DELAY_MS, MAX_BACKOFF_MS, retryMode);
   }
 
   @Test
@@ -141,6 +146,36 @@ public class S3MultipartUploadHandlerSuiteJ {
       long gapMs = (createUploadNanos.get(i) - createUploadNanos.get(i - 1)) / 1_000_000;
       // The SDK's own throttling backoff starts at about 500 ms; the configured one caps at 20 ms.
       Assert.assertTrue("retry " + i + " waited " + gapMs + " ms", gapMs < 400);
+    }
+  }
+
+  @Test
+  public void testThrottledCallsUseAllRetriesInLegacyMode() throws Exception {
+    int calls = 40;
+    try (S3MultipartUploadHandler.S3MultipartUploadHandlerSharedState state =
+        newSharedState("legacy")) {
+      startThrottledUploads(state, calls);
+    }
+    Assert.assertEquals(calls * 6, createUploadNanos.size());
+  }
+
+  @Test
+  public void testThrottledCallsFailEarlyInStandardModeOnceRetryBudgetIsUsedUp() throws Exception {
+    int calls = 40;
+    try (S3MultipartUploadHandler.S3MultipartUploadHandlerSharedState state =
+        newSharedState("standard")) {
+      Assert.assertThrows(S3Exception.class, () -> startThrottledUploads(state, calls));
+    }
+    Assert.assertTrue(createUploadNanos.size() < calls * 6);
+  }
+
+  // Each upload start is refused five times, so it needs its last attempt to succeed.
+  private void startThrottledUploads(
+      S3MultipartUploadHandler.S3MultipartUploadHandlerSharedState state, int calls)
+      throws Exception {
+    for (int i = 0; i < calls; i++) {
+      slowDownsLeft.set(5);
+      new S3MultipartUploadHandler(state, "key-" + i).startUpload();
     }
   }
 
